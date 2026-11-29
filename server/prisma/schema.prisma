@@ -55,17 +55,30 @@ enum Category {
   OTHER
 }
 
+enum BlockKind {
+  AVAILABLE
+  BUSY
+}
+
 model AvailabilityBlock {
-  id        String   @id @default(cuid())
+  id        String    @id @default(cuid())
   userId    String
-  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  kind      BlockKind @default(AVAILABLE)
+  // Always OTHER for BUSY blocks, which have no category (never shown or filtered on)
   category  Category
   startsAt  DateTime
   endsAt    DateTime
+  // Private to the owner for BUSY blocks
   note      String?
-  createdAt DateTime @default(now())
+  // Blocks created together by "repeat weekly" share a seriesId; seriesIndex is their
+  // order within the series by start time
+  seriesId    String?
+  seriesIndex Int?
+  createdAt DateTime  @default(now())
 
   @@index([userId, startsAt])
+  @@index([seriesId])
 }
 
 enum GroupRole {
