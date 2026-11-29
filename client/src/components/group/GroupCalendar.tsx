@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { startOfWeek, todayInZone, weekDays } from "../../calendar";
-import { CATEGORIES, CATEGORY_INFO, categoryInfo } from "../../categories";
+import { BUSY_INFO, CATEGORIES, CATEGORY_INFO, categoryInfo } from "../../categories";
 import { formatTime, useTimezone } from "../../time";
 import WeekGrid, { type GridHighlight } from "../calendar/WeekGrid";
 import { CategoryLegend, WeekToolbar } from "../calendar/CalendarParts";
@@ -32,21 +32,22 @@ export default function GroupCalendar({
   const nameOf = new Map(members.map((m) => [m.userId, m.user.username]));
   const range = (x: OverlapWindow) => `${formatTime(x.startsAt, tz)} – ${formatTime(x.endsAt, tz)}`;
 
+  // Busy blocks show under every category filter, since they rule out that time
   const gridBlocks = blocks
-    .filter((b) => laneOf.has(b.userId) && (filter === "ALL" || b.category === filter))
+    .filter((b) => laneOf.has(b.userId) && (filter === "ALL" || b.kind === "BUSY" || b.category === filter))
     .map((b) => {
-      const info = categoryInfo(b.category);
       const name = nameOf.get(b.userId)!;
+      const base = { id: b.id, startsAt: b.startsAt, endsAt: b.endsAt, label: name, lane: laneOf.get(b.userId) };
+      if (b.kind === "BUSY") {
+        return { ...base, busy: true, icon: BUSY_INFO.icon, title: `${name}: ${BUSY_INFO.label}, ${range(b)}` };
+      }
+      const info = categoryInfo(b.category ?? "OTHER");
       return {
-        id: b.id,
-        startsAt: b.startsAt,
-        endsAt: b.endsAt,
+        ...base,
         color: info.color,
         textColor: info.text,
         icon: info.icon,
-        label: name,
         title: `${name}: ${info.label}, ${range(b)}${b.note ? `, ${b.note}` : ""}`,
-        lane: laneOf.get(b.userId),
       };
     });
   const highlights: GridHighlight[] = windows.map((w) => ({
@@ -59,7 +60,7 @@ export default function GroupCalendar({
   return (
     <Card
       title="Group calendar"
-      description="Each member has their own column within a day. Outlined areas are shared free time; select one to create a session."
+      description="Each member has their own column within a day. Striped grey blocks are busy time. Outlined areas are shared free time; select one to create a session."
       actions={
         <Field label={<span className="visually-hidden">Show category</span>}>
           {(props) => (

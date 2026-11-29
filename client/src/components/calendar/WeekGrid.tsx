@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
-import type { LucideIcon } from "lucide-react";
+import { Repeat, type LucideIcon } from "lucide-react";
 import { assignLanes, dayLabels, hourLabel, segmentsFor } from "../../calendar";
 import "./WeekGrid.css";
 
@@ -7,8 +7,12 @@ export type GridBlock = {
   id: string;
   startsAt: string;
   endsAt: string;
-  color: string;
-  textColor: string;
+  // Ignored for busy blocks, which use the grey striped style
+  color?: string;
+  textColor?: string;
+  busy?: boolean;
+  // Part of a weekly series: shows a repeat icon
+  repeat?: boolean;
   label: string;
   title: string;
   // Shown on every block so categories don't rely on color alone
@@ -219,7 +223,7 @@ export default function WeekGrid({
                   return (
                     <div
                       key={`${p.block.id}-${dayIndex}`}
-                      className="wg-block"
+                      className={`wg-block${p.block.busy ? " busy" : ""}`}
                       title={p.block.title}
                       aria-label={p.block.title}
                       role={clickable ? "button" : undefined}
@@ -235,12 +239,12 @@ export default function WeekGrid({
                         height: pct(p.bottom - p.top),
                         left: `${(lane / lanes) * 100}%`,
                         width: `calc(${100 / lanes}% - 2px)`,
-                        background: p.block.color,
-                        color: p.block.textColor,
+                        ...(!p.block.busy && { background: p.block.color, color: p.block.textColor }),
                       }}
                     >
                       {p.block.icon && <p.block.icon size={12} aria-hidden />}
                       <span className="wg-block-label">{p.block.label}</span>
+                      {p.block.repeat && <Repeat size={11} aria-hidden className="wg-block-repeat" />}
                     </div>
                   );
                 })}

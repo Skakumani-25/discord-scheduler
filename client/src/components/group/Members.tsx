@@ -1,5 +1,5 @@
 import { Crown } from "lucide-react";
-import { categoryInfo } from "../../categories";
+import { BUSY_INFO, categoryInfo } from "../../categories";
 import { userAvatarUrl } from "../../discord";
 import { formatRange, useTimezone } from "../../time";
 import { useNow } from "../../useNow";
@@ -72,7 +72,18 @@ export default function Members({
                   </summary>
                   <ul className="list member-times-list">
                     {memberBlocks.map((b) => {
-                      const info = categoryInfo(b.category);
+                      if (b.kind === "BUSY") {
+                        return (
+                          <li key={b.id}>
+                            <BUSY_INFO.icon size={14} aria-hidden className="subtle" />
+                            <span>
+                              {formatRange(b.startsAt, b.endsAt, tz)}
+                              <span className="muted"> · {BUSY_INFO.label}</span>
+                            </span>
+                          </li>
+                        );
+                      }
+                      const info = categoryInfo(b.category ?? "OTHER");
                       const Icon = info.icon;
                       return (
                         <li key={b.id}>

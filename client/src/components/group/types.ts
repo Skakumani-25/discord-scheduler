@@ -14,10 +14,12 @@ export type Member = {
   };
 };
 
+// Other members' BUSY blocks arrive with no category or note
 export type Block = {
   id: string;
   userId: string;
-  category: string;
+  kind: "AVAILABLE" | "BUSY";
+  category: string | null;
   startsAt: string;
   endsAt: string;
   note: string | null;

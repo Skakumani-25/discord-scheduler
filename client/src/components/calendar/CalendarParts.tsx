@@ -1,7 +1,7 @@
 import type { ReactNode } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { addDays, weekLabel } from "../../calendar";
-import { CATEGORIES, CATEGORY_INFO } from "../../categories";
+import { BUSY_INFO, CATEGORIES, CATEGORY_INFO } from "../../categories";
 import Button from "../ui/Button";
 import "./WeekGrid.css";
 
@@ -61,6 +61,12 @@ export function CategoryLegend({ showOverlap = false }: { showOverlap?: boolean 
           </span>
         );
       })}
+      <span className="legend-item">
+        <span className="wg-swatch busy">
+          <BUSY_INFO.icon size={12} aria-hidden />
+        </span>
+        {BUSY_INFO.label}
+      </span>
       {showOverlap && (
         <span className="legend-item">
           <span className="wg-swatch wg-swatch-overlap" />

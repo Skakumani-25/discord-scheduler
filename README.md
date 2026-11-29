@@ -19,7 +19,7 @@ A web app for planning Discord voice chat sessions. People log in with Discord, 
 ## Features
 
 - **Discord login** (OAuth2, `identify` + `guilds` scopes). Sessions use an httpOnly JWT cookie.
-- **Weekly availability calendar**: drag across the grid (or tap start and end on touch screens) to add time by category (Gaming, Studying, Talking, Movie, Other). Optional weekly repeat for up to 12 weeks, created in one request and kept at the same local time across daylight-saving changes. An exact date/time form covers blocks that cross midnight.
+- **Weekly availability calendar**: drag across the grid (or tap start and end on touch screens) to add time by category (Gaming, Studying, Talking, Movie, Other). Optional weekly repeat for up to 12 weeks, created in one request and kept at the same local time across daylight-saving changes. An exact date/time form covers blocks that cross midnight. Blocks can be marked **busy** instead of free: busy time is drawn grey and striped, is removed from shared free time, and other members see only "busy" (never the note). Repeating blocks form a series that can be deleted one at a time, from a block onward, or all at once. A user's blocks of the same kind can't overlap; free and busy can.
 - **Status**: Available, Busy, Away or Do not disturb, with an optional note and auto-clear. Shown to everyone in your groups without needing a time block.
 - **Groups**
   - *Custom groups* joined with an invite code.
@@ -81,7 +81,7 @@ flowchart LR
 | Model | Purpose |
 | --- | --- |
 | `User` | Discord identity, timezone, reminder lead time, status (+ note, expiry), presence visibility, encrypted Discord OAuth token (never returned by the API) |
-| `AvailabilityBlock` | A user's free time: category, start, end, optional note |
+| `AvailabilityBlock` | A user's free or busy time: kind, category (free only), start, end, optional note, optional weekly series id |
 | `Group` | `CUSTOM` (invite code) or `DISCORD_SERVER` (linked guild id), optional announcement channel |
 | `GroupMember` | User in a group with role `OWNER` or `MEMBER` (unique per group and user) |
 | `Event` | A session in a group: title, category, times, description, optional voice channel |
