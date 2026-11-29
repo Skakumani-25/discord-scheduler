@@ -38,10 +38,28 @@ function wallToInstant(wall: number, tz: string) {
   return ms;
 }
 
-export function addWeeksInZone(date: Date, weeks: number, tz: string): Date {
-  const ms = date.getTime();
+// An instant's wall-clock time in tz, encoded as a UTC timestamp (keeps milliseconds)
+function instantToWall(ms: number, tz: string) {
   const p = zonedParts(ms, tz);
   const subSecond = ms - Math.floor(ms / 1000) * 1000;
-  const wall = Date.UTC(p.year, p.month - 1, p.day + 7 * weeks, p.hour, p.minute, p.second);
-  return new Date(wallToInstant(wall, tz) + subSecond);
+  return Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute, p.second) + subSecond;
+}
+
+// How far `to` is from `from` on the wall clock in tz (ignores DST jumps between them)
+export function wallDiffInZone(from: Date, to: Date, tz: string): number {
+  return instantToWall(to.getTime(), tz) - instantToWall(from.getTime(), tz);
+}
+
+// Move an instant by `wallMs` of wall-clock time in tz, so 7 PM + 1h is 8 PM local
+// even if the result lands on the other side of a DST change
+export function shiftWallInZone(date: Date, wallMs: number, tz: string): Date {
+  const wall = instantToWall(date.getTime(), tz) + wallMs;
+  const subSecond = ((wall % 1000) + 1000) % 1000;
+  return new Date(wallToInstant(wall - subSecond, tz) + subSecond);
+}
+
+const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function addWeeksInZone(date: Date, weeks: number, tz: string): Date {
+  return shiftWallInZone(date, weeks * WEEK_MS, tz);
 }

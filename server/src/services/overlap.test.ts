@@ -189,4 +189,54 @@ describe("findOverlaps", () => {
     );
     expect(result).toEqual([win("10:00", "11:00")]);
   });
+
+  describe("busy blocks", () => {
+    const busy = (start: string, end: string): OverlapBlock => ({ ...block(start, end, "OTHER"), kind: "BUSY" });
+
+    it("cuts busy time out of a member's free time", () => {
+      const result = findOverlaps(
+        { a: [block("09:00", "17:00"), busy("12:00", "13:00")], b: [block("10:00", "16:00")] },
+        ["a", "b"],
+        { now: NOW }
+      );
+      expect(result).toEqual([win("10:00", "12:00"), win("13:00", "16:00")]);
+    });
+
+    it("wins over a free block it fully covers", () => {
+      expect(
+        findOverlaps({ a: [block("10:00", "11:00"), busy("09:00", "12:00")] }, ["a"], { now: NOW })
+      ).toEqual([]);
+    });
+
+    it("handles several busy blocks, including overlapping ones, inside one free block", () => {
+      const result = findOverlaps(
+        { a: [block("08:00", "20:00"), busy("09:00", "10:00"), busy("09:30", "11:00"), busy("15:00", "16:00")] },
+        ["a"],
+        { now: NOW, minMinutes: 1 }
+      );
+      expect(result).toEqual([win("08:00", "09:00"), win("11:00", "15:00"), win("16:00", "20:00")]);
+    });
+
+    it("counts busy time whatever category filter is chosen", () => {
+      const result = findOverlaps(
+        { a: [block("10:00", "14:00", "MOVIE"), busy("11:00", "12:00")] },
+        ["a"],
+        { now: NOW, category: "MOVIE" }
+      );
+      expect(result).toEqual([win("10:00", "11:00"), win("12:00", "14:00")]);
+    });
+
+    it("never counts busy blocks as free time", () => {
+      expect(findOverlaps({ a: [busy("10:00", "12:00")] }, ["a"], { now: NOW })).toEqual([]);
+    });
+
+    it("drops pieces that end up shorter than minMinutes", () => {
+      const result = findOverlaps(
+        { a: [block("10:00", "12:00"), busy("10:15", "12:00")] },
+        ["a"],
+        { now: NOW, minMinutes: 30 }
+      );
+      expect(result).toEqual([]);
+    });
+  });
 });

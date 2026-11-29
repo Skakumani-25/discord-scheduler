@@ -1,4 +1,6 @@
 export type OverlapBlock = {
+  // AVAILABLE (the default) or BUSY; busy time is removed from a member's free time
+  kind?: string;
   category: string;
   startsAt: Date | string;
   endsAt: Date | string;
@@ -31,6 +33,22 @@ function mergeIntervals(intervals: Interval[]): Interval[] {
   return merged;
 }
 
+// Remove disjoint, sorted `cut` intervals from disjoint, sorted `from` intervals
+function subtract(from: Interval[], cut: Interval[]): Interval[] {
+  const out: Interval[] = [];
+  let j = 0;
+  for (const iv of from) {
+    let start = iv.start;
+    while (j < cut.length && cut[j].end <= start) j++;
+    for (let k = j; k < cut.length && cut[k].start < iv.end; k++) {
+      if (cut[k].start > start) out.push({ start, end: cut[k].start });
+      start = Math.max(start, cut[k].end);
+    }
+    if (start < iv.end) out.push({ start, end: iv.end });
+  }
+  return out;
+}
+
 // Intersect two disjoint, sorted interval lists
 function intersect(a: Interval[], b: Interval[]): Interval[] {
   const out: Interval[] = [];
@@ -48,7 +66,8 @@ function intersect(a: Interval[], b: Interval[]): Interval[] {
 
 /**
  * Time windows during which every listed member has an availability block of
- * the chosen category. Windows already in progress are clipped to start at `now`.
+ * the chosen category and no busy block. Windows already in progress are clipped
+ * to start at `now`.
  */
 export function findOverlaps(
   blocksByUser: Record<string, OverlapBlock[]>,
@@ -62,16 +81,20 @@ export function findOverlaps(
   const nowMs = now.getTime();
   let common: Interval[] | null = null;
 
-  for (const id of ids) {
-    const intervals = (blocksByUser[id] ?? [])
-      .filter((b) => category === "ALL" || b.category === category)
+  const toIntervals = (blocks: OverlapBlock[]) =>
+    blocks
       .map((b) => ({
         start: Math.max(new Date(b.startsAt).getTime(), nowMs),
         end: new Date(b.endsAt).getTime(),
       }))
       .filter((iv) => iv.start < iv.end);
 
-    const merged = mergeIntervals(intervals);
+  for (const id of ids) {
+    const blocks = blocksByUser[id] ?? [];
+    const busy = blocks.filter((b) => b.kind === "BUSY");
+    const free = blocks.filter((b) => b.kind !== "BUSY" && (category === "ALL" || b.category === category));
+
+    const merged = subtract(mergeIntervals(toIntervals(free)), mergeIntervals(toIntervals(busy)));
     common = common === null ? merged : intersect(common, merged);
     if (common.length === 0) return [];
   }

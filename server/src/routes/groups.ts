@@ -1,7 +1,8 @@
 import { Router } from "express";
 import crypto from "node:crypto";
-import { Category } from "@prisma/client";
+import { BlockKind, Category } from "@prisma/client";
 import { prisma } from "../db";
+import { memberBlockSelect, memberBlockView } from "../services/availability";
 import { findOverlaps } from "../services/overlap";
 import { statusSelect, withEffectiveStatus } from "../services/userStatus";
 import { getPresence, type Presence } from "../bot/presence";
@@ -123,6 +124,7 @@ router.get("/:id", async (req, res) => {
       userId: { in: group.members.map((m) => m.userId) },
       endsAt: { gte: now },
     },
+    select: memberBlockSelect,
     orderBy: { startsAt: "asc" },
   });
   res.json({
@@ -139,7 +141,8 @@ router.get("/:id", async (req, res) => {
       ...m,
       user: { ...withEffectiveStatus(user, now), presence: presence[m.userId] },
     })),
-    blocks,
+    // Busy blocks show only as busy: no note or category
+    blocks: blocks.map(memberBlockView),
   });
 });
 
@@ -221,9 +224,10 @@ router.get("/:id/overlaps", async (req, res) => {
     where: {
       userId: { in: userIds },
       endsAt: { gt: now },
-      ...(category !== "ALL" && { category: category as Category }),
+      // Busy blocks count whatever the category, since they cut into free time
+      ...(category !== "ALL" && { OR: [{ kind: BlockKind.BUSY }, { category: category as Category }] }),
     },
-    select: { userId: true, category: true, startsAt: true, endsAt: true },
+    select: { userId: true, kind: true, category: true, startsAt: true, endsAt: true },
   });
 
   const blocksByUser: Record<string, typeof blocks> = {};

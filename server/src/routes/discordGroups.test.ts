@@ -519,6 +519,24 @@ describe("member presence", () => {
     expect(body.members[0].user).not.toHaveProperty("showPresence");
   });
 
+  it("shows other members' busy blocks only as busy, without note or category", async () => {
+    const at = { startsAt: new Date("2030-01-01T10:00:00.000Z"), endsAt: new Date("2030-01-01T12:00:00.000Z") };
+    prismaMock.availabilityBlock.findMany.mockResolvedValue([
+      { id: "b1", userId: OWNER, kind: "BUSY", category: "OTHER", note: "doctor appointment", ...at },
+      { id: "b2", userId: OWNER, kind: "AVAILABLE", category: "GAMING", note: "ranked", ...at },
+    ]);
+    const body = await (await call("GET", `/api/groups/${SERVER_GROUP}`, MEMBER)).json();
+    expect(body.blocks).toEqual([
+      { id: "b1", userId: OWNER, kind: "BUSY", category: null, note: null, startsAt: at.startsAt.toISOString(), endsAt: at.endsAt.toISOString() },
+      { id: "b2", userId: OWNER, kind: "AVAILABLE", category: "GAMING", note: "ranked", startsAt: at.startsAt.toISOString(), endsAt: at.endsAt.toISOString() },
+    ]);
+    expect(JSON.stringify(body)).not.toContain("doctor");
+    // Only the columns the view needs are loaded (no seriesId etc.)
+    expect(prismaMock.availabilityBlock.findMany.mock.calls[0][0].select).toEqual({
+      id: true, userId: true, kind: true, category: true, startsAt: true, endsAt: true, note: true,
+    });
+  });
+
   it("serves a presence-only map for polling", async () => {
     prismaMock.groupMember.findUnique.mockResolvedValue({
       role: "MEMBER",
