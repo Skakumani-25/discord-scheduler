@@ -40,7 +40,8 @@ export type GroupDetailData = {
 export type MeetingChannel = { channelId: string; label: string };
 export type MeetingInfo = { channels: MeetingChannel[]; canManage: boolean };
 
-export type OverlapWindow = { startsAt: string; endsAt: string };
+// From GET /api/groups/:id/overlaps; missingUserIds is non-empty only in "at least N" searches
+export type OverlapWindow = { startsAt: string; endsAt: string; freeUserIds: string[]; missingUserIds: string[] };
 
 export type SessionPrefill = {
   // Changes on every prefill so the form remounts with the new values

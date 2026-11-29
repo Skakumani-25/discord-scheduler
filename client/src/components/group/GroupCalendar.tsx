@@ -30,7 +30,7 @@ export default function GroupCalendar({
 
   const laneOf = new Map(members.map((m, i) => [m.userId, i]));
   const nameOf = new Map(members.map((m) => [m.userId, m.user.username]));
-  const range = (x: OverlapWindow) => `${formatTime(x.startsAt, tz)} – ${formatTime(x.endsAt, tz)}`;
+  const range = (x: { startsAt: string; endsAt: string }) => `${formatTime(x.startsAt, tz)} – ${formatTime(x.endsAt, tz)}`;
 
   // Busy blocks show under every category filter, since they rule out that time
   const gridBlocks = blocks
@@ -50,12 +50,16 @@ export default function GroupCalendar({
         title: `${name}: ${info.label}, ${range(b)}${b.note ? `, ${b.note}` : ""}`,
       };
     });
-  const highlights: GridHighlight[] = windows.map((w) => ({
-    key: w.startsAt,
-    startsAt: w.startsAt,
-    endsAt: w.endsAt,
-    title: `Shared free time, ${range(w)}. Select to create a session.`,
-  }));
+  const highlights: GridHighlight[] = windows.map((w) => {
+    const total = w.freeUserIds.length + w.missingUserIds.length;
+    const who = w.missingUserIds.length ? `, ${w.freeUserIds.length} of ${total} free` : "";
+    return {
+      key: w.startsAt,
+      startsAt: w.startsAt,
+      endsAt: w.endsAt,
+      title: `Shared free time${who}, ${range(w)}. Select to create a session.`,
+    };
+  });
 
   return (
     <Card
@@ -99,7 +103,10 @@ export default function GroupCalendar({
           blocks={gridBlocks}
           fixedLanes={Math.max(1, members.length)}
           highlights={highlights}
-          onHighlightClick={(h) => onWindowClick({ startsAt: h.startsAt, endsAt: h.endsAt })}
+          onHighlightClick={(h) => {
+            const w = windows.find((x) => x.startsAt === h.key);
+            if (w) onWindowClick(w);
+          }}
         />
       </div>
     </Card>
