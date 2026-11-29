@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, errorMessage } from "./api";
 import { parseRoute, useHash } from "./router";
 import { TimezoneContext } from "./time";
+import TimezoneBanner from "./components/TimezoneBanner";
 import type { User } from "./types";
 import AppShell from "./components/layout/AppShell";
 import { ErrorState, LoadingState } from "./components/ui/States";
@@ -75,6 +76,7 @@ function App() {
   return (
     <TimezoneContext.Provider value={user.timezone}>
       <AppShell user={user} route={route} routeKey={hash}>
+        <TimezoneBanner user={user} onUserChange={setUser} />
         {route.name === "availability" && <AvailabilityPage user={user} onUserChange={setUser} />}
         {route.name === "groups" && <GroupsPage />}
         {route.name === "group" && <GroupPage key={route.id} id={route.id} />}

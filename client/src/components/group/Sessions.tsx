@@ -16,7 +16,7 @@ import {
 import { api, errorMessage, useResource } from "../../api";
 import { CATEGORIES, CATEGORY_INFO, categoryInfo } from "../../categories";
 import { channelUrl } from "../../discord";
-import { formatRange, inputZoneLabel, isoToZonedInput, useTimezone, zonedInputToIso } from "../../time";
+import { formatRange, formatTime, inputZoneLabel, isoToZonedInput, timeZoneLabel, useTimezone, zonedInputToIso } from "../../time";
 import { useNow } from "../../useNow";
 import Alert from "../ui/Alert";
 import Badge from "../ui/Badge";
@@ -194,7 +194,10 @@ function CreateSessionForm({
     const next: typeof errors = {};
     if (!title.trim()) next.title = "Give the session a name.";
     if (!startIso) next.start = "Choose when it starts.";
-    else if (Date.parse(startIso) <= Date.now()) next.start = "The start time has already passed.";
+    else if (Date.parse(startIso) <= Date.now()) {
+      // Name the zone: a wrong saved timezone is the usual reason a future time looks past
+      next.start = `That time has already passed in ${timeZoneLabel(tz)}, where it's now ${formatTime(new Date().toISOString(), tz)}. Check the time, or your timezone in Settings.`;
+    }
     if (!endIso) next.end = "Choose when it ends.";
     else if (startIso && Date.parse(endIso) <= Date.parse(startIso)) next.end = "End time must be after the start.";
     setErrors(next);
@@ -255,12 +258,12 @@ function CreateSessionForm({
           </Field>
         </div>
         <div className="form-row">
-          <Field label="Starts" required error={errors.start}>
+          <Field label="Starts" required error={errors.start} hint={`Times in ${timeZoneLabel(tz)}`}>
             {(props) => (
               <input {...props} className="input" type="datetime-local" value={start} onChange={(e) => setStart(e.target.value)} />
             )}
           </Field>
-          <Field label="Ends" required error={errors.end} hint={`Times in ${inputZoneLabel(start || end, tz)}`}>
+          <Field label="Ends" required error={errors.end} hint={`Times in ${inputZoneLabel(end || start, tz)}`}>
             {(props) => (
               <input {...props} className="input" type="datetime-local" value={end} onChange={(e) => setEnd(e.target.value)} />
             )}

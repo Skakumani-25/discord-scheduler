@@ -436,6 +436,16 @@ fieldset.fieldset > legend {
 .alert-title {
   font-weight: var(--weight-semibold);
 }
+/* App-wide timezone prompt above the page header; actions drop below the text on phones */
+.timezone-banner {
+  margin-bottom: var(--space-5);
+}
+.timezone-banner .alert {
+  flex-wrap: wrap;
+}
+.timezone-banner .alert-body {
+  flex-basis: 240px;
+}
 .alert-danger {
   border-color: rgba(241, 108, 120, 0.4);
   background: var(--color-danger-soft);
