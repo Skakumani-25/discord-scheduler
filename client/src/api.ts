@@ -32,7 +32,12 @@ export async function api<T = unknown>(
   try {
     res = await fetch(path, {
       method,
-      headers: body === undefined ? undefined : { "Content-Type": "application/json" },
+      // The server rejects writes without this header (CSRF protection); the browser adds
+      // the Origin header it also checks
+      headers: {
+        "X-Requested-With": "XMLHttpRequest",
+        ...(body !== undefined && { "Content-Type": "application/json" }),
+      },
       body: body === undefined ? undefined : JSON.stringify(body),
     });
   } catch {

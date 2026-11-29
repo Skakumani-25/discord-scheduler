@@ -1,6 +1,7 @@
 import type { NextFunction, Request, Response } from "express";
 import { Prisma } from "@prisma/client";
 import { BotUnavailableError } from "../services/discordBot";
+import { describeError } from "../services/redact";
 
 type HttpishError = { status?: number; statusCode?: number; expose?: boolean; type?: string };
 
@@ -15,8 +16,7 @@ function describeForLog(err: unknown) {
   if (err instanceof Prisma.PrismaClientKnownRequestError) return `Prisma ${err.code}`;
   if (err instanceof Prisma.PrismaClientValidationError) return "Prisma validation error";
   if (err instanceof Prisma.PrismaClientInitializationError) return `Prisma initialization error ${err.errorCode ?? ""}`;
-  if (err instanceof Error) return err.stack ?? err.message;
-  return String(err);
+  return describeError(err);
 }
 
 /**

@@ -5,7 +5,7 @@ import { prisma } from "./db";
 import authRouter from "./routes/auth";
 import { requireAuth } from "./middleware/auth";
 import { apiNotFound, errorHandler } from "./middleware/errors";
-import { authLimiter, mutationLimiter, securityHeaders, TRUST_PROXY } from "./middleware/security";
+import { authLimiter, csrfProtection, mutationLimiter, securityHeaders, TRUST_PROXY } from "./middleware/security";
 import availabilityRouter from "./routes/availability";
 import groupsRouter from "./routes/groups";
 import serverGroupsRouter from "./routes/serverGroups";
@@ -13,6 +13,7 @@ import eventsRouter from "./routes/events";
 import discordRouter from "./routes/discord";
 import meRouter from "./routes/me";
 import { withEffectiveStatus } from "./services/userStatus";
+import { clearSessionCookie, publicUserSelect, SESSION_COOKIE, verifySession } from "./services/session";
 
 const app = express();
 // Needed so req.ip is the real client behind Caddy (prod) or the Vite proxy (dev)
@@ -37,12 +38,13 @@ app.get("/health/db", async (_req, res) => {
 
 app.use("/auth", authLimiter, authRouter);
 
-app.use("/api", mutationLimiter);
+// Every write under /api must come from the app itself (see csrfProtection)
+app.use("/api", csrfProtection, mutationLimiter);
 
 app.get("/api/me", requireAuth, async (_req, res) => {
-  // The Discord token fields are omitted globally in db.ts
   const user = await prisma.user.findUnique({
     where: { id: res.locals.userId },
+    select: publicUserSelect,
   });
   if (!user) {
     res.status(401).json({ error: "User not found" });
@@ -53,12 +55,18 @@ app.get("/api/me", requireAuth, async (_req, res) => {
 
 app.use("/api/me", requireAuth, meRouter);
 
-app.post("/api/logout", (_req, res) => {
-  res.clearCookie("token", {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: process.env.NODE_ENV === "production",
-  });
+// Log out: bumping tokenVersion invalidates this token and every other one the user has,
+// so this also signs out their other devices. Works (and clears the cookie) even when the
+// session has already expired.
+app.post("/api/logout", async (req, res) => {
+  const claims = verifySession(req.cookies?.[SESSION_COOKIE]);
+  if (claims) {
+    await prisma.user.updateMany({
+      where: { id: claims.userId, tokenVersion: claims.version },
+      data: { tokenVersion: { increment: 1 } },
+    });
+  }
+  clearSessionCookie(res);
   res.json({ ok: true });
 });
 

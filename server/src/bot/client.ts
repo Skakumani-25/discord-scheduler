@@ -1,4 +1,5 @@
 import { Client, Events, GatewayIntentBits, type Guild } from "discord.js";
+import { redact } from "../services/redact";
 
 let client: Client | null = null;
 
@@ -26,12 +27,12 @@ export function startBot(): Client | null {
   });
   client.on(Events.GuildCreate, (guild) => void warmMemberCache(guild));
   client.on(Events.Error, (err) => {
-    console.error("Discord client error:", err.message);
+    console.error("Discord client error:", redact(err.message));
   });
 
   // A bad token or disallowed intent should not take down the API
   client.login(token).catch((err: Error) => {
-    console.error("Discord bot login failed:", err.message);
+    console.error("Discord bot login failed:", redact(err.message));
     client?.destroy();
     client = null;
   });

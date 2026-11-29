@@ -2,12 +2,15 @@ import { Router } from "express";
 import crypto from "node:crypto";
 import { BlockKind, Category } from "@prisma/client";
 import { prisma } from "../db";
+import { parse, validIdParam } from "../middleware/validate";
+import { createGroupBody, joinGroupBody } from "../schemas/groups";
 import { memberBlockSelect, memberBlockView } from "../services/availability";
 import { findOverlaps, parseOverlapQuery } from "../services/overlap";
 import { statusSelect, withEffectiveStatus } from "../services/userStatus";
 import { getPresence, type Presence } from "../bot/presence";
 
 const router = Router();
+router.param("id", validIdParam);
 
 type PresenceMember = { userId: string; user: { discordId: string; showPresence: boolean } };
 
@@ -45,26 +48,22 @@ router.get("/", async (_req, res) => {
 
 // Create a group (creator becomes OWNER)
 router.post("/", async (req, res) => {
-  const name = typeof req.body?.name === "string" ? req.body.name.trim() : "";
-  if (!name || name.length > 50) {
-    res.status(400).json({ error: "Name must be 1 to 50 characters" });
-    return;
-  }
+  const { name } = parse(createGroupBody, req.body);
   const group = await prisma.group.create({
     data: {
       name,
       inviteCode: crypto.randomBytes(4).toString("hex").toUpperCase(),
       members: { create: { userId: res.locals.userId, role: "OWNER" } },
     },
+    select: { id: true, name: true, inviteCode: true, type: true },
   });
   res.status(201).json(group);
 });
 
 // Join with an invite code
 router.post("/join", async (req, res) => {
-  const code =
-    typeof req.body?.code === "string" ? req.body.code.trim().toUpperCase() : "";
-  const group = await prisma.group.findUnique({ where: { inviteCode: code } });
+  const { code } = parse(joinGroupBody, req.body);
+  const group = code ? await prisma.group.findUnique({ where: { inviteCode: code } }) : null;
   if (!group) {
     res.status(404).json({ error: "Invalid invite code" });
     return;

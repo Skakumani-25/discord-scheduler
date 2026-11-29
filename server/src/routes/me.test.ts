@@ -53,7 +53,7 @@ describe("PUT /api/me/settings", () => {
       const res = await put({ timezone });
       expect(res.status).toBe(200);
       expect((await res.json()).timezone).toBe(timezone);
-      expect(prismaMock.user.update).toHaveBeenCalledWith({ where: { id: "u1" }, data: { timezone } });
+      expect(prismaMock.user.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "u1" }, data: { timezone } }));
     }
   );
 
@@ -73,7 +73,7 @@ describe("PUT /api/me/settings", () => {
   it("accepts 0 (remind at start) and recomputes reminders when the lead time changes", async () => {
     const res = await put({ reminderMinutes: 0 });
     expect(res.status).toBe(200);
-    expect(prismaMock.user.update).toHaveBeenCalledWith({ where: { id: "u1" }, data: { reminderMinutes: 0 } });
+    expect(prismaMock.user.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "u1" }, data: { reminderMinutes: 0 } }));
     expect(recomputeUserReminders).toHaveBeenCalledWith("u1");
   });
 
@@ -84,7 +84,7 @@ describe("PUT /api/me/settings", () => {
 
   it("saves the show-presence setting", async () => {
     expect((await put({ showPresence: false })).status).toBe(200);
-    expect(prismaMock.user.update).toHaveBeenCalledWith({ where: { id: "u1" }, data: { showPresence: false } });
+    expect(prismaMock.user.update).toHaveBeenCalledWith(expect.objectContaining({ where: { id: "u1" }, data: { showPresence: false } }));
   });
 
   it.each([["yes"], [1], [null]])("rejects showPresence %j", async (showPresence) => {
@@ -112,10 +112,14 @@ describe("PUT /api/me/status", () => {
     const res = await putStatus({ status: "BUSY", note: "studying", expiresAt });
 
     expect(res.status).toBe(200);
-    expect(prismaMock.user.update).toHaveBeenCalledWith({
-      where: { id: "u1" },
-      data: { status: "BUSY", statusNote: "studying", statusExpiresAt: new Date(expiresAt) },
-    });
+    expect(prismaMock.user.update).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { id: "u1" },
+        data: { status: "BUSY", statusNote: "studying", statusExpiresAt: new Date(expiresAt) },
+      })
+    );
+    // Only public fields are selected, never the Discord token
+    expect(prismaMock.user.update.mock.calls[0][0].select).not.toHaveProperty("discordAccessToken");
     expect((await res.json()).status).toEqual({ status: "BUSY", note: "studying", expiresAt });
   });
 

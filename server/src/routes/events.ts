@@ -1,12 +1,13 @@
 import { Router } from "express";
 import { Category, RsvpStatus } from "@prisma/client";
 import { prisma } from "../db";
+import { parse, validIdParam } from "../middleware/validate";
+import { createEventBody, rsvpBody, updateEventBody } from "../schemas/groups";
 import { recomputeEventReminders, syncReminder } from "../services/reminderSync";
 import { announceEvent } from "../bot/announcements";
 
 const router = Router();
-
-const MAX_DESCRIPTION = 1000;
+router.param("id", validIdParam);
 
 function getMembership(groupId: string, userId: string) {
   return prisma.groupMember.findUnique({
@@ -62,21 +63,11 @@ router.post("/groups/:id/events", async (req, res) => {
     return;
   }
 
-  const { title: rawTitle, category, startsAt, endsAt, description, voiceChannelId } =
-    req.body ?? {};
-  const title = typeof rawTitle === "string" ? rawTitle.trim() : "";
-  const start = new Date(startsAt);
-  const end = new Date(endsAt);
-
-  if (!title || title.length > 100) {
-    res.status(400).json({ error: "Title must be 1 to 100 characters" });
-    return;
-  }
-  if (!Object.values(Category).includes(category)) {
-    res.status(400).json({ error: "Invalid category" });
-    return;
-  }
-  if (isNaN(start.getTime()) || isNaN(end.getTime()) || end <= start) {
+  const { title, category, startsAt: start, endsAt: end, description, voiceChannelId } = parse(
+    createEventBody,
+    req.body
+  );
+  if (end <= start) {
     res.status(400).json({ error: "End time must be after start time" });
     return;
   }
@@ -84,24 +75,13 @@ router.post("/groups/:id/events", async (req, res) => {
     res.status(400).json({ error: "Start time must be in the future" });
     return;
   }
-  if (
-    description !== undefined &&
-    description !== null &&
-    (typeof description !== "string" || description.length > MAX_DESCRIPTION)
-  ) {
-    res.status(400).json({ error: `Description must be text of at most ${MAX_DESCRIPTION} characters` });
-    return;
-  }
 
   // Optional, but must be one of the group's meeting channels
   let channelId: string | null = null;
-  if (voiceChannelId !== undefined && voiceChannelId !== null && voiceChannelId !== "") {
-    const meetingChannel =
-      typeof voiceChannelId === "string"
-        ? await prisma.meetingChannel.findUnique({
-            where: { groupId_channelId: { groupId: req.params.id, channelId: voiceChannelId } },
-          })
-        : null;
+  if (voiceChannelId) {
+    const meetingChannel = await prisma.meetingChannel.findUnique({
+      where: { groupId_channelId: { groupId: req.params.id, channelId: voiceChannelId } },
+    });
     if (!meetingChannel) {
       res.status(400).json({ error: "Voice channel must be one of this group's meeting channels" });
       return;
@@ -117,8 +97,7 @@ router.post("/groups/:id/events", async (req, res) => {
       category,
       startsAt: start,
       endsAt: end,
-      description:
-        typeof description === "string" && description.trim() ? description.trim() : null,
+      description: description ?? null,
       voiceChannelId: channelId,
       rsvps: { create: { userId, status: RsvpStatus.GOING } },
     },
@@ -159,11 +138,7 @@ router.put("/events/:id/rsvp", async (req, res) => {
     return;
   }
 
-  const status = req.body?.status;
-  if (!Object.values(RsvpStatus).includes(status)) {
-    res.status(400).json({ error: "Invalid status" });
-    return;
-  }
+  const { status } = parse(rsvpBody, req.body);
 
   const rsvp = await prisma.eventRsvp.upsert({
     where: { eventId_userId: { eventId: event.id, userId } },
@@ -192,14 +167,14 @@ router.patch("/events/:id", async (req, res) => {
     return;
   }
 
-  const { startsAt, endsAt } = req.body ?? {};
+  const { startsAt, endsAt } = parse(updateEventBody, req.body);
   if (startsAt === undefined && endsAt === undefined) {
     res.status(400).json({ error: "Nothing to update" });
     return;
   }
-  const start = startsAt === undefined ? event.startsAt : new Date(startsAt);
-  const end = endsAt === undefined ? event.endsAt : new Date(endsAt);
-  if (isNaN(start.getTime()) || isNaN(end.getTime()) || end <= start) {
+  const start = startsAt ?? event.startsAt;
+  const end = endsAt ?? event.endsAt;
+  if (end <= start) {
     res.status(400).json({ error: "End time must be after start time" });
     return;
   }

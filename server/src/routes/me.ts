@@ -1,38 +1,19 @@
 import { Router } from "express";
 import { prisma } from "../db";
-import { isValidTimeZone } from "../services/timezone";
+import { parse } from "../middleware/validate";
+import { settingsBody, statusBody } from "../schemas/groups";
+import { publicUserSelect } from "../services/session";
 import { recomputeUserReminders } from "../services/reminderSync";
 import { parseStatusInput, withEffectiveStatus } from "../services/userStatus";
 
 const router = Router();
 
-// One week
-const MAX_REMINDER_MINUTES = 7 * 24 * 60;
-
 // Update my timezone and/or reminder lead time
 router.put("/settings", async (req, res) => {
   const userId = res.locals.userId;
-  const { timezone, reminderMinutes, showPresence } = req.body ?? {};
+  const { timezone, reminderMinutes, showPresence } = parse(settingsBody, req.body);
   if (timezone === undefined && reminderMinutes === undefined && showPresence === undefined) {
     res.status(400).json({ error: "Nothing to update" });
-    return;
-  }
-  if (timezone !== undefined && !isValidTimeZone(timezone)) {
-    res.status(400).json({ error: "Timezone must be a valid IANA zone like America/New_York" });
-    return;
-  }
-  if (
-    reminderMinutes !== undefined &&
-    (!Number.isInteger(reminderMinutes) || reminderMinutes < 0 || reminderMinutes > MAX_REMINDER_MINUTES)
-  ) {
-    res.status(400).json({
-      error: `Reminder lead time must be a whole number of minutes from 0 to ${MAX_REMINDER_MINUTES}`,
-    });
-    return;
-  }
-
-  if (showPresence !== undefined && typeof showPresence !== "boolean") {
-    res.status(400).json({ error: "showPresence must be true or false" });
     return;
   }
 
@@ -51,6 +32,7 @@ router.put("/settings", async (req, res) => {
       ...(reminderMinutes !== undefined && { reminderMinutes }),
       ...(showPresence !== undefined && { showPresence }),
     },
+    select: publicUserSelect,
   });
   if (reminderMinutes !== undefined && reminderMinutes !== before.reminderMinutes) {
     await recomputeUserReminders(userId);
@@ -60,7 +42,7 @@ router.put("/settings", async (req, res) => {
 
 // Set my status { status, note?, expiresAt? }, or clear it with { status: null }
 router.put("/status", async (req, res) => {
-  const parsed = parseStatusInput(req.body ?? {});
+  const parsed = parseStatusInput(parse(statusBody, req.body));
   if ("error" in parsed) {
     res.status(400).json({ error: parsed.error });
     return;
@@ -68,6 +50,7 @@ router.put("/status", async (req, res) => {
   const user = await prisma.user.update({
     where: { id: res.locals.userId },
     data: parsed.data,
+    select: publicUserSelect,
   });
   res.json(withEffectiveStatus(user));
 });

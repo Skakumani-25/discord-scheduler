@@ -194,7 +194,7 @@ describe("POST /groups/:id/events", () => {
   });
 
   it("accepts a voiceChannelId that is one of the group's meeting channels", async () => {
-    prismaMock.meetingChannel.findUnique.mockResolvedValue({ groupId: GROUP, channelId: "vc1" });
+    prismaMock.meetingChannel.findUnique.mockResolvedValue({ groupId: GROUP, channelId: "444444444444444444" });
     prismaMock.event.create.mockImplementation(async ({ data }) => ({
       ...data,
       id: EVENT,
@@ -202,13 +202,13 @@ describe("POST /groups/:id/events", () => {
       rsvps: [],
     }));
 
-    const res = await call("POST", `/groups/${GROUP}/events`, ALICE, { ...validEvent(), voiceChannelId: "vc1" });
+    const res = await call("POST", `/groups/${GROUP}/events`, ALICE, { ...validEvent(), voiceChannelId: "444444444444444444" });
 
     expect(res.status).toBe(201);
     expect(prismaMock.meetingChannel.findUnique).toHaveBeenCalledWith({
-      where: { groupId_channelId: { groupId: GROUP, channelId: "vc1" } },
+      where: { groupId_channelId: { groupId: GROUP, channelId: "444444444444444444" } },
     });
-    expect(prismaMock.event.create.mock.calls[0][0].data.voiceChannelId).toBe("vc1");
+    expect(prismaMock.event.create.mock.calls[0][0].data.voiceChannelId).toBe("444444444444444444");
   });
 
   it("rejects a voiceChannelId that is not a meeting channel of the group", async () => {

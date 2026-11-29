@@ -3,11 +3,12 @@ import app from "./app";
 import { prisma } from "./db";
 import { startBot, stopBot } from "./bot/client";
 import { startReminderScheduler, stopReminderScheduler } from "./bot/reminders";
+import { redact } from "./services/redact";
 
 // Route handlers' errors go to the Express error handler; this catches anything else
 // (e.g. inside discord.js) so one stray rejection can't take the whole API down
 process.on("unhandledRejection", (reason) => {
-  console.error("Unhandled promise rejection:", reason instanceof Error ? reason.message : String(reason));
+  console.error("Unhandled promise rejection:", redact(reason instanceof Error ? reason.message : String(reason)));
 });
 
 const PORT = process.env.PORT || 3000;

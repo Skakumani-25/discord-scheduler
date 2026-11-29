@@ -1,3 +1,4 @@
+import { z } from "zod";
 import { isValidTimeZone } from "./timezone";
 import { localHourIntervals } from "./zonedTime";
 
@@ -205,22 +206,56 @@ export type OverlapQuery = Omit<OverlapOptions, "now" | "maxResults"> & {
   userIds?: string[];
 };
 
-type Query = Record<string, unknown>;
+// Query values are single strings; "" counts as not given
+const param = (schema: z.ZodType) =>
+  z.preprocess((v) => (v === "" ? undefined : v), schema.optional());
+const wholeNumber = (name: string, min: number, max: number) => {
+  const message = `${name} must be a whole number from ${min} to ${max}`;
+  return param(
+    z
+      .string({ error: message })
+      .regex(/^\d{1,6}$/, message)
+      .transform(Number)
+      .pipe(z.number().min(min, message).max(max, message))
+  );
+};
+const isoParam = (name: string) =>
+  param(
+    z
+      .string({ error: `${name} must be an ISO date` })
+      .max(40, `${name} must be an ISO date`)
+      .refine((v) => !isNaN(Date.parse(v)), `${name} must be an ISO date`)
+      .transform((v) => new Date(v))
+  );
 
-function wholeNumber(q: Query, name: string, min: number, max: number): number | undefined | string {
-  const raw = q[name];
-  if (raw === undefined || raw === "") return undefined;
-  const n = typeof raw === "string" && /^\d+$/.test(raw) ? Number(raw) : NaN;
-  if (!Number.isInteger(n) || n < min || n > max) return `${name} must be a whole number from ${min} to ${max}`;
-  return n;
-}
-
-function isoDate(q: Query, name: string): Date | undefined | string {
-  const raw = q[name];
-  if (raw === undefined || raw === "") return undefined;
-  const date = typeof raw === "string" ? new Date(raw) : new Date(NaN);
-  return isNaN(date.getTime()) ? `${name} must be an ISO date` : date;
-}
+const overlapQuerySchema = (categories: readonly string[]) =>
+  z.object({
+    category: param(
+      z
+        .string({ error: "Invalid category" })
+        .refine((v) => v === "ALL" || categories.includes(v), "Invalid category")
+    ),
+    minMinutes: wholeNumber("minMinutes", 1, MAX_MIN_MINUTES),
+    bufferMinutes: wholeNumber("bufferMinutes", 0, MAX_BUFFER_MINUTES),
+    minMembers: wholeNumber("minMembers", 1, 10_000),
+    startHour: wholeNumber("startHour", 0, 23),
+    endHour: wholeNumber("endHour", 1, 24),
+    from: isoParam("from"),
+    to: isoParam("to"),
+    tz: param(
+      z
+        .string({ error: "tz must be given once" })
+        .refine(isValidTimeZone, "tz must be an IANA name like America/Los_Angeles")
+    ),
+    userIds: param(
+      z
+        .string({ error: "userIds must be a comma-separated list" })
+        .max(5000, "userIds is too long")
+        .transform((v) => [...new Set(v.split(",").map((s) => s.trim()).filter(Boolean))])
+        .refine((ids) => ids.length > 0, "Select at least one member")
+        .refine((ids) => ids.every((id) => /^[A-Za-z0-9_-]{1,64}$/.test(id)), "userIds must be member ids")
+    ),
+  });
 
 /**
  * Validates GET /api/groups/:id/overlaps query parameters. `categories` is the list of
@@ -228,64 +263,53 @@ function isoDate(q: Query, name: string): Date | undefined | string {
  * against the member count) are left to the caller.
  */
 export function parseOverlapQuery(
-  q: Query,
+  q: Record<string, unknown>,
   categories: readonly string[],
   now = new Date()
 ): { query: OverlapQuery } | { error: string } {
   for (const [key, value] of Object.entries(q)) {
     if (typeof value !== "string") return { error: `${key} must be given once` };
   }
+  const result = overlapQuerySchema(categories).safeParse(q);
+  if (!result.success) return { error: result.error.issues[0].message };
+  const p = result.data as {
+    category?: string;
+    minMinutes?: number;
+    bufferMinutes?: number;
+    minMembers?: number;
+    startHour?: number;
+    endHour?: number;
+    from?: Date;
+    to?: Date;
+    tz?: string;
+    userIds?: string[];
+  };
 
-  const category = (q.category as string | undefined) || "ALL";
-  if (category !== "ALL" && !categories.includes(category)) return { error: "Invalid category" };
-
-  const minMinutes = wholeNumber(q, "minMinutes", 1, MAX_MIN_MINUTES);
-  const bufferMinutes = wholeNumber(q, "bufferMinutes", 0, MAX_BUFFER_MINUTES);
-  const minMembers = wholeNumber(q, "minMembers", 1, 10_000);
-  const startHour = wholeNumber(q, "startHour", 0, 23);
-  const endHour = wholeNumber(q, "endHour", 1, 24);
-  const from = isoDate(q, "from");
-  const to = isoDate(q, "to");
-  for (const v of [minMinutes, bufferMinutes, minMembers, startHour, endHour, from, to]) {
-    if (typeof v === "string") return { error: v };
-  }
-
-  const start = (from as Date | undefined) ?? now;
-  const end = (to as Date | undefined) ?? new Date(start.getTime() + DEFAULT_RANGE_DAYS * DAY_MS);
+  const start = p.from ?? now;
+  const end = p.to ?? new Date(start.getTime() + DEFAULT_RANGE_DAYS * DAY_MS);
   if (end <= start) return { error: "to must be after from" };
   if (end.getTime() - start.getTime() > MAX_RANGE_DAYS * DAY_MS + RANGE_SLACK_MS) {
     return { error: `The search range can be at most ${MAX_RANGE_DAYS} days` };
   }
 
-  let hours: OverlapQuery["hours"];
-  if (startHour !== undefined || endHour !== undefined) {
-    if (startHour === undefined || endHour === undefined) return { error: "Give both startHour and endHour" };
-    if (startHour === endHour) return { error: "startHour and endHour must differ" };
-    if (q.tz === undefined) return { error: "tz is required with startHour and endHour" };
-  }
-  if (q.tz !== undefined && !isValidTimeZone(q.tz)) {
-    return { error: "tz must be an IANA name like America/Los_Angeles" };
-  }
-  if (startHour !== undefined && endHour !== undefined) {
-    hours = { startHour: startHour as number, endHour: endHour as number, tz: q.tz as string };
-  }
-
-  let userIds: string[] | undefined;
-  if (q.userIds !== undefined) {
-    userIds = [...new Set((q.userIds as string).split(",").map((s) => s.trim()).filter(Boolean))];
-    if (userIds.length === 0) return { error: "Select at least one member" };
+  if (p.startHour !== undefined || p.endHour !== undefined) {
+    if (p.startHour === undefined || p.endHour === undefined) return { error: "Give both startHour and endHour" };
+    if (p.startHour === p.endHour) return { error: "startHour and endHour must differ" };
+    if (p.tz === undefined) return { error: "tz is required with startHour and endHour" };
   }
 
   return {
     query: {
-      category,
-      minMinutes: (minMinutes as number | undefined) ?? DEFAULT_MIN_MINUTES,
-      bufferMinutes: (bufferMinutes as number | undefined) ?? 0,
-      ...(minMembers !== undefined && { minMembers: minMembers as number }),
+      category: p.category ?? "ALL",
+      minMinutes: p.minMinutes ?? DEFAULT_MIN_MINUTES,
+      bufferMinutes: p.bufferMinutes ?? 0,
+      ...(p.minMembers !== undefined && { minMembers: p.minMembers }),
       from: start,
       to: end,
-      ...(hours && { hours }),
-      ...(userIds && { userIds }),
+      ...(p.startHour !== undefined && p.endHour !== undefined && {
+        hours: { startHour: p.startHour, endHour: p.endHour, tz: p.tz! },
+      }),
+      ...(p.userIds && { userIds: p.userIds }),
     },
   };
 }

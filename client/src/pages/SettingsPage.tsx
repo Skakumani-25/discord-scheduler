@@ -25,7 +25,7 @@ export default function SettingsPage({
       <PageHeader title="Settings" description="Your timezone, reminders, privacy and account." />
       <div className="page-stack">
         <Settings settings={user} onSaved={(s) => onUserChange({ ...user, ...s })} />
-        <Card title="Account">
+        <Card title="Account" description="Logging out signs you out on every device you have used.">
           <div className="cluster-between">
             <div className="cluster min-w-0">
               <Avatar src={userAvatarUrl(user.discordId, user.avatar, 96)} name={user.username} size={44} />

@@ -1,21 +1,28 @@
 import type { Request, Response, NextFunction } from "express";
-import jwt from "jsonwebtoken";
+import { prisma } from "../db";
+import { SESSION_COOKIE, verifySession } from "../services/session";
 
-export function requireAuth(req: Request, res: Response, next: NextFunction) {
-  const token = req.cookies?.token;
+// Requires a valid login cookie whose tokenVersion still matches the user's (so tokens
+// stop working after logout) and whose user still exists. Sets res.locals.userId.
+export async function requireAuth(req: Request, res: Response, next: NextFunction) {
+  const token = req.cookies?.[SESSION_COOKIE];
   if (typeof token !== "string" || !token) {
     res.status(401).json({ error: "Not logged in" });
     return;
   }
-  try {
-    // Pin the algorithm so a token signed any other way is rejected
-    const payload = jwt.verify(token, process.env.JWT_SECRET!, { algorithms: ["HS256"] }) as {
-      userId?: unknown;
-    };
-    if (typeof payload.userId !== "string") throw new Error("Malformed token");
-    res.locals.userId = payload.userId;
-    next();
-  } catch {
+  const claims = verifySession(token);
+  if (!claims) {
     res.status(401).json({ error: "Invalid or expired token" });
+    return;
   }
+  const user = await prisma.user.findUnique({
+    where: { id: claims.userId },
+    select: { tokenVersion: true },
+  });
+  if (!user || user.tokenVersion !== claims.version) {
+    res.status(401).json({ error: "Your session has ended. Log in again." });
+    return;
+  }
+  res.locals.userId = claims.userId;
+  next();
 }

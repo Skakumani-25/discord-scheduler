@@ -1,30 +1,18 @@
 import { randomUUID } from "node:crypto";
 import { BlockKind, Category, Prisma, type AvailabilityBlock } from "@prisma/client";
 import { prisma } from "../db";
-import { isValidTimeZone } from "./timezone";
+import { HttpError } from "../middleware/validate";
 import { addWeeksInZone, shiftWallInZone, wallDiffInZone } from "./zonedTime";
 
-export const MAX_NOTE = 200;
+// Request shapes are validated by schemas/availability.ts; these are the rules that need
+// more context than one field.
+
 export const MAX_BLOCK_MS = 24 * 60 * 60 * 1000;
-export const MAX_SERIES_WEEKS = 12;
-export const MAX_SERIES_SLOTS = 7;
 
 // "one": just this block; "future": this and later blocks in its series; "series": all of it
 export type Scope = "one" | "future" | "series";
-const SCOPES: Scope[] = ["one", "future", "series"];
 
-/**
- * A client error with a message that's safe to show. The global error handler
- * turns it into `{ error: message }` with this status.
- */
-export class AvailabilityError extends Error {
-  status: number;
-  expose = true;
-  constructor(message: string, status = 400) {
-    super(message);
-    this.status = status;
-  }
-}
+export class AvailabilityError extends HttpError {}
 
 type Tx = Prisma.TransactionClient;
 
@@ -38,35 +26,11 @@ export type BlockInput = {
 
 // ---- Validation --------------------------------------------------------------
 
-export function parseKind(value: unknown): BlockKind {
-  if (value === undefined) return BlockKind.AVAILABLE;
-  if (!Object.values(BlockKind).includes(value as BlockKind)) {
-    throw new AvailabilityError("kind must be AVAILABLE or BUSY");
-  }
-  return value as BlockKind;
-}
-
 // BUSY blocks have no category; OTHER is stored only to keep the column non-null
-export function parseCategory(kind: BlockKind, value: unknown): Category {
+export function categoryFor(kind: BlockKind, category: Category | undefined): Category {
   if (kind === BlockKind.BUSY) return Category.OTHER;
-  if (!Object.values(Category).includes(value as Category)) throw new AvailabilityError("Invalid category");
-  return value as Category;
-}
-
-// undefined when not given (so an edit can leave the note alone)
-export function parseNote(value: unknown): string | null | undefined {
-  if (value === undefined) return undefined;
-  if (value === null) return null;
-  if (typeof value !== "string" || value.length > MAX_NOTE) {
-    throw new AvailabilityError(`Note must be text of at most ${MAX_NOTE} characters`);
-  }
-  return value.trim() || null;
-}
-
-export function parseDate(value: unknown, name: string): Date {
-  const date = typeof value === "string" ? new Date(value) : new Date(NaN);
-  if (isNaN(date.getTime())) throw new AvailabilityError(`${name} must be an ISO date`);
-  return date;
+  if (!category) throw new AvailabilityError("Choose a category for free time");
+  return category;
 }
 
 export function checkRange(start: Date, end: Date) {
@@ -74,24 +38,6 @@ export function checkRange(start: Date, end: Date) {
   if (end.getTime() - start.getTime() > MAX_BLOCK_MS) {
     throw new AvailabilityError("A block can be at most 24 hours long");
   }
-}
-
-export function parseScope(value: unknown): Scope {
-  if (value === undefined) return "one";
-  if (!SCOPES.includes(value as Scope)) throw new AvailabilityError("scope must be one, future or series");
-  return value as Scope;
-}
-
-export function parseTimezone(value: unknown): string {
-  if (!isValidTimeZone(value)) throw new AvailabilityError("timezone must be an IANA name like America/New_York");
-  return value;
-}
-
-export function parseWeeks(value: unknown): number {
-  if (!Number.isInteger(value) || (value as number) < 1 || (value as number) > MAX_SERIES_WEEKS) {
-    throw new AvailabilityError(`weeks must be a whole number from 1 to ${MAX_SERIES_WEEKS}`);
-  }
-  return value as number;
 }
 
 // ---- Overlap rules -----------------------------------------------------------
@@ -205,7 +151,7 @@ export async function deleteBlocks(userId: string, id: string, scope: Scope): Pr
 
 export type BlockChanges = {
   kind?: BlockKind;
-  category?: unknown;
+  category?: Category;
   startsAt?: Date;
   endsAt?: Date;
   note?: string | null;
@@ -254,7 +200,7 @@ export async function updateBlocks(
       return {
         id: b.id,
         kind,
-        category: keepCategory ? b.category : parseCategory(kind, changes.category),
+        category: keepCategory ? b.category : categoryFor(kind, changes.category),
         startsAt,
         endsAt,
         note: changes.note !== undefined ? changes.note : b.note,

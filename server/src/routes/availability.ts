@@ -1,42 +1,26 @@
 import { Router } from "express";
 import { prisma } from "../db";
+import { parse, validIdParam } from "../middleware/validate";
+import { bulkBody, createBody, listQuery, scopeQuery, updateBody } from "../schemas/availability";
 import {
   AvailabilityError,
-  MAX_SERIES_SLOTS,
   buildWeeklySeries,
+  categoryFor,
   checkRange,
   createBlocks,
   deleteBlocks,
-  parseCategory,
-  parseDate,
-  parseKind,
-  parseNote,
-  parseScope,
-  parseTimezone,
-  parseWeeks,
   updateBlocks,
   type BlockChanges,
 } from "../services/availability";
 
-// Validation and overlap failures throw AvailabilityError, which the global error
-// handler turns into a 4xx JSON response with its message.
+// Input is checked by the zod schemas in schemas/availability.ts; time-range and overlap
+// failures throw AvailabilityError. Both become 4xx JSON via the global error handler.
 const router = Router();
-
-function parseOptionalDate(value: unknown): Date | null | "invalid" {
-  if (value === undefined) return null;
-  if (typeof value !== "string") return "invalid";
-  const date = new Date(value);
-  return isNaN(date.getTime()) ? "invalid" : date;
-}
+router.param("id", validIdParam);
 
 // List my blocks (optionally within a date range)
 router.get("/", async (req, res) => {
-  const from = parseOptionalDate(req.query.from);
-  const to = parseOptionalDate(req.query.to);
-  if (from === "invalid" || to === "invalid") {
-    res.status(400).json({ error: "from and to must be ISO dates" });
-    return;
-  }
+  const { from, to } = parse(listQuery, req.query);
   const blocks = await prisma.availabilityBlock.findMany({
     where: {
       userId: res.locals.userId,
@@ -50,14 +34,13 @@ router.get("/", async (req, res) => {
 
 // Create a block: { kind?: AVAILABLE | BUSY, category (ignored for BUSY), startsAt, endsAt, note? }
 router.post("/", async (req, res) => {
-  const { kind: rawKind, category, startsAt, endsAt, note } = req.body ?? {};
-  const kind = parseKind(rawKind);
+  const body = parse(createBody, req.body);
   const block = {
-    kind,
-    category: parseCategory(kind, category),
-    startsAt: parseDate(startsAt, "startsAt"),
-    endsAt: parseDate(endsAt, "endsAt"),
-    note: parseNote(note) ?? null,
+    kind: body.kind,
+    category: categoryFor(body.kind, body.category),
+    startsAt: body.startsAt,
+    endsAt: body.endsAt,
+    note: body.note ?? null,
   };
   checkRange(block.startsAt, block.endsAt);
   const [created] = await createBlocks(res.locals.userId, [block]);
@@ -69,20 +52,10 @@ router.post("/", async (req, res) => {
 // Each slot repeats at the same local time in `timezone` (an IANA name). With weeks > 1
 // all the blocks share one new seriesId.
 router.post("/bulk", async (req, res) => {
-  const { kind: rawKind, category, note, slots, weeks, timezone } = req.body ?? {};
-  const kind = parseKind(rawKind);
-  const base = { kind, category: parseCategory(kind, category), note: parseNote(note) ?? null };
-  const count = parseWeeks(weeks);
-  const tz = parseTimezone(timezone);
-  if (!Array.isArray(slots) || slots.length < 1 || slots.length > MAX_SERIES_SLOTS) {
-    throw new AvailabilityError(`slots must contain 1 to ${MAX_SERIES_SLOTS} time ranges`);
-  }
-  const parsed = slots.map((slot) => {
-    const range = { startsAt: parseDate(slot?.startsAt, "startsAt"), endsAt: parseDate(slot?.endsAt, "endsAt") };
-    checkRange(range.startsAt, range.endsAt);
-    return range;
-  });
-  const blocks = await createBlocks(res.locals.userId, buildWeeklySeries(base, parsed, count, tz));
+  const body = parse(bulkBody, req.body);
+  const base = { kind: body.kind, category: categoryFor(body.kind, body.category), note: body.note ?? null };
+  for (const slot of body.slots) checkRange(slot.startsAt, slot.endsAt);
+  const blocks = await createBlocks(res.locals.userId, buildWeeklySeries(base, body.slots, body.weeks, body.timezone));
   res.status(201).json(blocks);
 });
 
@@ -90,20 +63,13 @@ router.post("/bulk", async (req, res) => {
 // For future/series the time change is applied to each block as the same local-time
 // shift in `timezone` (default: my saved timezone). Returns the updated blocks.
 router.put("/:id", async (req, res) => {
-  const scope = parseScope(req.query.scope);
-  const { startsAt, endsAt, note, kind, category, timezone } = req.body ?? {};
-  const changes: BlockChanges = {
-    ...(kind !== undefined && { kind: parseKind(kind) }),
-    ...(category !== undefined && { category }),
-    ...(startsAt !== undefined && { startsAt: parseDate(startsAt, "startsAt") }),
-    ...(endsAt !== undefined && { endsAt: parseDate(endsAt, "endsAt") }),
-    ...(note !== undefined && { note: parseNote(note) }),
-  };
+  const { scope } = parse(scopeQuery, req.query);
+  const { timezone, ...fields } = parse(updateBody, req.body);
+  const changes: BlockChanges = Object.fromEntries(Object.entries(fields).filter(([, v]) => v !== undefined));
   if (Object.keys(changes).length === 0) {
     throw new AvailabilityError("Nothing to update");
   }
-  const tz = timezone === undefined ? undefined : parseTimezone(timezone);
-  const blocks = await updateBlocks(res.locals.userId, req.params.id, changes, scope, tz);
+  const blocks = await updateBlocks(res.locals.userId, req.params.id, changes, scope, timezone);
   if (!blocks) {
     res.status(404).json({ error: "Not found" });
     return;
@@ -113,7 +79,7 @@ router.put("/:id", async (req, res) => {
 
 // Delete one of my blocks, ?scope=one|future|series. Returns { deleted: count }.
 router.delete("/:id", async (req, res) => {
-  const scope = parseScope(req.query.scope);
+  const { scope } = parse(scopeQuery, req.query);
   const deleted = await deleteBlocks(res.locals.userId, req.params.id, scope);
   if (deleted === null) {
     res.status(404).json({ error: "Not found" });

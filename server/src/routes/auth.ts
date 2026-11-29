@@ -1,8 +1,10 @@
 import { Router } from "express";
 import crypto from "node:crypto";
-import jwt from "jsonwebtoken";
+import { z } from "zod";
 import { prisma } from "../db";
 import { encryptSecret } from "../services/tokenCrypto";
+import { redact } from "../services/redact";
+import { setSessionCookie } from "../services/session";
 
 const router = Router();
 const DISCORD_API = "https://discord.com/api";
@@ -31,22 +33,25 @@ router.get("/discord", (_req, res) => {
   res.redirect(`https://discord.com/oauth2/authorize?${params}`);
 });
 
+// What Discord sends back. If the user cancels, Discord sends ?error=... instead of a code,
+// which fails this schema; the error text is never logged or shown.
+const callbackQuery = z.object({
+  code: z.string().min(1).max(512),
+  state: z.string().regex(/^[0-9a-f]{32}$/),
+});
+
 // Step 2: Discord sends them back here with a code
 router.get("/discord/callback", async (req, res) => {
-  const { code, state } = req.query;
+  const query = callbackQuery.safeParse(req.query);
   const expectedState = req.cookies?.oauth_state;
 
   // Both must be present and equal; a missing state on both sides must not pass
-  if (
-    typeof code !== "string" ||
-    typeof state !== "string" ||
-    typeof expectedState !== "string" ||
-    !state ||
-    state !== expectedState
-  ) {
+  if (!query.success || typeof expectedState !== "string" || query.data.state !== expectedState) {
+    res.clearCookie("oauth_state", { httpOnly: true, sameSite: "lax", secure: isProduction });
     res.status(400).send("Invalid or expired login request. Go back and try logging in again.");
     return;
   }
+  const { code } = query.data;
   res.clearCookie("oauth_state", { httpOnly: true, sameSite: "lax", secure: isProduction });
 
   let token: DiscordToken;
@@ -65,8 +70,8 @@ router.get("/discord/callback", async (req, res) => {
       }),
     });
     if (!tokenRes.ok) {
-      // Discord's error body (e.g. invalid_grant) has no secrets; cap it anyway
-      console.error(`Token exchange failed (${tokenRes.status}):`, (await tokenRes.text()).slice(0, 200));
+      // Status only: the body can echo request details, and nothing from OAuth is logged
+      console.error(`Discord token exchange failed with status ${tokenRes.status}`);
       res.status(400).send("Discord login failed. Go back and try again.");
       return;
     }
@@ -88,7 +93,7 @@ router.get("/discord/callback", async (req, res) => {
     }
     profile = (await userRes.json()) as DiscordProfile;
   } catch (err) {
-    console.error("Couldn't reach Discord during login:", (err as Error).message);
+    console.error("Couldn't reach Discord during login:", redact((err as Error).message));
     res.status(502).send("Couldn't reach Discord. Check your connection and try logging in again.");
     return;
   }
@@ -110,21 +115,13 @@ router.get("/discord/callback", async (req, res) => {
   // Create or update the user in our database
   const user = await prisma.user.upsert({
     where: { discordId: profile.id },
-    update: { username, avatar, ...discordAuth },
-    create: { discordId: profile.id, username, avatar, ...discordAuth },
+    update: { username: username.slice(0, 100), avatar, ...discordAuth },
+    create: { discordId: profile.id, username: username.slice(0, 100), avatar, ...discordAuth },
+    select: { id: true, tokenVersion: true },
   });
 
-  // Log them in with a signed cookie
-  const jwtToken = jwt.sign({ userId: user.id }, process.env.JWT_SECRET!, {
-    algorithm: "HS256",
-    expiresIn: "7d",
-  });
-  res.cookie("token", jwtToken, {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: isProduction,
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-  });
+  // Log them in with a signed cookie (7 days)
+  setSessionCookie(res, user.id, user.tokenVersion);
 
   res.redirect(process.env.CLIENT_URL!);
 });

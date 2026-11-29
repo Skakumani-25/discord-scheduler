@@ -10,6 +10,7 @@ vi.hoisted(() => {
   process.env.JWT_SECRET = "test-jwt-secret";
   process.env.TOKEN_ENCRYPTION_KEY = "test-encryption-key";
   process.env.DISCORD_CLIENT_ID = "123456789012345678";
+  process.env.CLIENT_URL = "http://app.test";
 });
 
 const prismaMock = vi.hoisted(() => ({
@@ -123,6 +124,7 @@ beforeEach(() => {
   botState.bot = fakeBot;
 
   prismaMock.user.findUnique.mockImplementation(async ({ where }: { where: { id: string } }) => ({
+    tokenVersion: 0,
     discordId: discordId(where.id),
     discordAccessToken: stored.token,
     discordTokenExpiresAt: stored.expires,
@@ -144,7 +146,8 @@ function call(method: string, path: string, user: string, body?: unknown) {
   const token = jwt.sign({ userId: user }, process.env.JWT_SECRET!);
   return fetch(`${baseUrl}${path}`, {
     method,
-    headers: { Cookie: `token=${token}`, "Content-Type": "application/json" },
+    // Origin and X-Requested-With pass the CSRF check, as the real client's requests do
+    headers: { Cookie: `token=${token}`, "Content-Type": "application/json", Origin: "http://app.test", "X-Requested-With": "XMLHttpRequest" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
@@ -196,7 +199,7 @@ describe("GET /api/discord/guilds", () => {
   });
 
   it("asks the user to log in again when no token is stored", async () => {
-    prismaMock.user.findUnique.mockResolvedValue({ discordAccessToken: null, discordTokenExpiresAt: null });
+    prismaMock.user.findUnique.mockResolvedValue({ tokenVersion: 0, discordAccessToken: null, discordTokenExpiresAt: null });
     const res = await call("GET", "/api/discord/guilds", MEMBER);
     expect(res.status).toBe(401);
     expect((await res.json()).reauth).toBe(true);
@@ -205,6 +208,7 @@ describe("GET /api/discord/guilds", () => {
 
   it("asks the user to log in again when the token has expired", async () => {
     prismaMock.user.findUnique.mockResolvedValue({
+      tokenVersion: 0,
       discordAccessToken: stored.token,
       discordTokenExpiresAt: new Date(Date.now() - 1000),
     });

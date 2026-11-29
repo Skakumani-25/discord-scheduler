@@ -2,6 +2,8 @@ import { Router, type Response } from "express";
 import crypto from "node:crypto";
 import { Prisma } from "@prisma/client";
 import { prisma } from "../db";
+import { parse, validIdParam } from "../middleware/validate";
+import { announcementChannelBody, guildBody, meetingChannelBody } from "../schemas/groups";
 import {
   fetchGuildMember,
   getBotGuild,
@@ -14,8 +16,8 @@ import {
 
 // Groups backed by a Discord server, mounted at /api/groups alongside routes/groups.ts
 const router = Router();
-
-const SNOWFLAKE = /^\d{17,20}$/;
+router.param("id", validIdParam);
+router.param("channelId", validIdParam);
 
 async function getDiscordId(userId: string) {
   const user = await prisma.user.findUnique({ where: { id: userId }, select: { discordId: true } });
@@ -23,11 +25,8 @@ async function getDiscordId(userId: string) {
 }
 
 // Resolves the guild and confirms with Discord that the caller is in it; sends an error otherwise
-async function verifyGuildMembership(guildId: unknown, userId: string, res: Response) {
-  if (typeof guildId !== "string" || !SNOWFLAKE.test(guildId)) {
-    res.status(400).json({ error: "Invalid guildId" });
-    return null;
-  }
+async function verifyGuildMembership(body: unknown, userId: string, res: Response) {
+  const { guildId } = parse(guildBody, body);
   requireBot();
   const guild = getBotGuild(guildId);
   if (!guild) {
@@ -46,7 +45,7 @@ async function verifyGuildMembership(guildId: unknown, userId: string, res: Resp
 // Create the group for a server (creator becomes OWNER)
 router.post("/from-guild", async (req, res) => {
   const userId = res.locals.userId;
-  const guild = await verifyGuildMembership(req.body?.guildId, userId, res);
+  const guild = await verifyGuildMembership(req.body, userId, res);
   if (!guild) return;
 
   const existing = await prisma.group.findUnique({ where: { discordGuildId: guild.id } });
@@ -77,7 +76,7 @@ router.post("/from-guild", async (req, res) => {
 // Join an existing server group (must be a member of the server)
 router.post("/join-guild", async (req, res) => {
   const userId = res.locals.userId;
-  const guild = await verifyGuildMembership(req.body?.guildId, userId, res);
+  const guild = await verifyGuildMembership(req.body, userId, res);
   if (!guild) return;
 
   const group = await prisma.group.findUnique({ where: { discordGuildId: guild.id } });
@@ -145,22 +144,18 @@ router.post("/:id/meeting-channels", async (req, res) => {
     return;
   }
 
-  const { channelId, label: rawLabel } = req.body ?? {};
+  const { channelId, label: rawLabel } = parse(meetingChannelBody, req.body);
   const guild = getBotGuild(ctx.guildId);
   if (!guild) {
     res.status(409).json({ error: "The bot is no longer in this server" });
     return;
   }
-  const channel = typeof channelId === "string" ? getVoiceChannel(guild, channelId) : null;
+  const channel = getVoiceChannel(guild, channelId);
   if (!channel) {
     res.status(400).json({ error: "That is not a voice channel in this server" });
     return;
   }
-  const label = (typeof rawLabel === "string" && rawLabel.trim()) || channel.name;
-  if (label.length > 100) {
-    res.status(400).json({ error: "Label must be at most 100 characters" });
-    return;
-  }
+  const label = rawLabel || channel.name.slice(0, 100);
 
   try {
     const created = await prisma.meetingChannel.create({
@@ -235,7 +230,7 @@ router.put("/:id/announcement-channel", async (req, res) => {
     return;
   }
 
-  const channelId = req.body?.channelId;
+  const { channelId } = parse(announcementChannelBody, req.body);
   if (channelId !== null) {
     requireBot();
     const guild = getBotGuild(ctx.guildId);
@@ -243,8 +238,7 @@ router.put("/:id/announcement-channel", async (req, res) => {
       res.status(409).json({ error: "The bot is no longer in this server" });
       return;
     }
-    const postable =
-      typeof channelId === "string" && listPostableTextChannels(guild).some((c) => c.id === channelId);
+    const postable = listPostableTextChannels(guild).some((c) => c.id === channelId);
     if (!postable) {
       res.status(400).json({ error: "That is not a text channel in this server the bot can post in" });
       return;
