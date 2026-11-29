@@ -1,4 +1,12 @@
 discord-scheduling.duckdns.org {
+	header {
+		# HTTPS only for a year, including subdomains
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		# Don't advertise the server software
+		-Server
+	}
 	reverse_proxy app:3000
 }
 

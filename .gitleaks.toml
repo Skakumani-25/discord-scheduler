@@ -1,0 +1,11 @@
+# gitleaks (run in CI): the default rules, plus test fixtures that look like secrets but
+# aren't. Allowlist exact fake values here, never whole files or real-looking strings.
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Fake ids used in tests"
+regexes = [
+  # DISCORD_CLIENT_ID in server tests (client ids are public anyway)
+  '''123456789012345678''',
+]

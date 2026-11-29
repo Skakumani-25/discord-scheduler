@@ -174,12 +174,17 @@ After inviting it, select **Refresh** on the Servers page, then **Create group**
 
 ## Security
 
-- **Access control**: every group endpoint checks membership, and admin actions check the owner role or Manage Server.
-- **Cookies**: the login cookie is httpOnly, `SameSite=Lax`, and secure in production. The OAuth `state` parameter is required and checked.
-- **Discord tokens** are encrypted at rest and never returned by the API or logged.
-- **Headers**: helmet sets security headers, including a CSP that only allows Discord's CDN for images.
-- **Rate limits**: 30 requests per 15 minutes per IP on `/auth`, and 300 writes per 15 minutes per user (or IP when signed out) on `/api`.
-- **Errors**: all errors return JSON. Server errors are logged without request query strings or database query details.
+- **Access control**: every group endpoint checks membership, and admin actions check the owner role or Manage Server. Other users' ids get the same 404 as missing ones. `server/src/routes/authorization.test.ts` sweeps every id-taking route as an outsider.
+- **Input validation**: every request body and query is parsed with a zod schema (`server/src/schemas/`), with length limits and enum checks. Unknown fields are dropped, and bodies over 100kb are rejected.
+- **Sessions**: a 7-day JWT in an httpOnly, `SameSite=Lax` cookie (secure in production). Tokens carry the user's `tokenVersion`, and logging out increments it, which signs the user out on every device.
+- **CSRF**: writes must send `X-Requested-With` and an `Origin` matching `CLIENT_URL`.
+- **OAuth**: the `state` parameter is required and checked. Discord's error responses and tokens are never logged or returned.
+- **Discord tokens** are encrypted at rest with AES-256-GCM (`TOKEN_ENCRYPTION_KEY`). User queries use explicit `select` lists, so tokens never reach a response.
+- **Headers**: helmet sets a strict CSP (same-origin scripts and styles, Discord's CDN for images, no framing). Caddy adds HSTS, `X-Content-Type-Options` and `Referrer-Policy`.
+- **Rate limits**: 30 requests per 15 minutes per IP on `/auth`, and 300 writes per 15 minutes per user (or IP when signed out) on `/api`. Client IPs come from Caddy (`trust proxy` 1).
+- **Errors and logs**: all errors return generic JSON without stack traces. Logged errors have secrets and token-shaped strings redacted.
+- **Supply chain**: Dependabot opens weekly npm and GitHub Actions updates, and CI runs gitleaks over the full history.
+- **Containers**: the app runs as the unprivileged `node` user, and Postgres publishes no ports.
 
 ## Known limitations
 

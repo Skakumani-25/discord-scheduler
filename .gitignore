@@ -1,4 +1,12 @@
 node_modules
 dist
-.env
 .DS_Store
+
+# Secrets: environment files (the example is the only one tracked), keys and certificates
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
