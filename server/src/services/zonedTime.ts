@@ -63,3 +63,64 @@ const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 export function addWeeksInZone(date: Date, weeks: number, tz: string): Date {
   return shiftWallInZone(date, weeks * WEEK_MS, tz);
 }
+
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+// Zones never change offset twice within this long, so sampling at this step finds every change
+const OFFSET_SAMPLE_MS = 6 * HOUR_MS;
+
+// [start, end) split wherever tz's UTC offset changes, each piece with its constant offset.
+// Offset changes happen on whole minutes, so each one is located to the exact minute.
+export function offsetSegments(startMs: number, endMs: number, tz: string) {
+  const segments: { start: number; end: number; offset: number }[] = [];
+  let segStart = startMs;
+  let offset = offsetMs(startMs, tz);
+  for (let t = startMs; t < endMs; ) {
+    const next = Math.min(t + OFFSET_SAMPLE_MS, endMs);
+    if (next < endMs && offsetMs(next, tz) !== offset) {
+      // Binary search on whole minutes for the first instant with the new offset
+      let lo = Math.floor(t / MINUTE_MS);
+      let hi = Math.ceil(next / MINUTE_MS);
+      while (hi - lo > 1) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (offsetMs(mid * MINUTE_MS, tz) === offset) lo = mid;
+        else hi = mid;
+      }
+      const change = Math.max(hi * MINUTE_MS, segStart);
+      segments.push({ start: segStart, end: change, offset });
+      segStart = change;
+      offset = offsetMs(change, tz);
+      t = change;
+    } else {
+      t = next;
+    }
+  }
+  segments.push({ start: segStart, end: endMs, offset });
+  return segments.filter((s) => s.start < s.end);
+}
+
+/**
+ * The parts of [start, end) whose local hour in tz is in [startHour, endHour), sorted and
+ * disjoint. endHour <= startHour wraps past midnight (22 to 2 means 10 PM to 2 AM). Works
+ * from the actual offset at each instant, so skipped hours are simply absent and a
+ * repeated hour (clocks falling back) counts both times.
+ */
+export function localHourIntervals(startMs: number, endMs: number, startHour: number, endHour: number, tz: string) {
+  const out: { start: number; end: number }[] = [];
+  const span = (endHour > startHour ? endHour - startHour : endHour + 24 - startHour) * HOUR_MS;
+  for (const seg of offsetSegments(startMs, endMs, tz)) {
+    // Local wall time = instant + offset within this segment
+    const firstDay = Math.floor((seg.start + seg.offset) / DAY_MS) - 1;
+    const lastDay = Math.floor((seg.end + seg.offset) / DAY_MS);
+    for (let day = firstDay; day <= lastDay; day++) {
+      const s = Math.max(day * DAY_MS + startHour * HOUR_MS - seg.offset, seg.start);
+      const e = Math.min(day * DAY_MS + startHour * HOUR_MS + span - seg.offset, seg.end);
+      if (s >= e) continue;
+      const last = out[out.length - 1];
+      if (last && s <= last.end) last.end = Math.max(last.end, e);
+      else out.push({ start: s, end: e });
+    }
+  }
+  return out;
+}

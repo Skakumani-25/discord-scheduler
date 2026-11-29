@@ -3,7 +3,7 @@ import crypto from "node:crypto";
 import { BlockKind, Category } from "@prisma/client";
 import { prisma } from "../db";
 import { memberBlockSelect, memberBlockView } from "../services/availability";
-import { findOverlaps } from "../services/overlap";
+import { findOverlaps, parseOverlapQuery } from "../services/overlap";
 import { statusSelect, withEffectiveStatus } from "../services/userStatus";
 import { getPresence, type Presence } from "../bot/presence";
 
@@ -23,9 +23,6 @@ function memberPresence(members: PresenceMember[], guildId: string | null) {
   for (const m of members) out[m.userId] = m.user.showPresence ? live.get(m.user.discordId)! : null;
   return out;
 }
-
-// One week
-const MAX_MIN_MINUTES = 7 * 24 * 60;
 
 // My groups
 router.get("/", async (_req, res) => {
@@ -169,7 +166,11 @@ router.get("/:id/presence", async (req, res) => {
 });
 
 // Shared free windows across members (members only)
-// Query: category (Category or ALL, default ALL), minMinutes (default 30), userIds (comma-separated subset)
+// Query (all optional): category (Category or ALL), minMinutes (1-1440, default 30),
+// from/to (ISO, default now to 14 days on, at most 60 days apart), userIds (comma-separated
+// members, default everyone), minMembers (at least K of them free, default all),
+// bufferMinutes (0-240, trimmed off each end), startHour (0-23) + endHour (1-24) + tz
+// (IANA) to keep only those local hours each day. See services/overlap.ts.
 router.get("/:id/overlaps", async (req, res) => {
   const membership = await prisma.groupMember.findUnique({
     where: { groupId_userId: { groupId: req.params.id, userId: res.locals.userId } },
@@ -179,53 +180,40 @@ router.get("/:id/overlaps", async (req, res) => {
     return;
   }
 
-  const { category: rawCategory, minMinutes: rawMin, userIds: rawUserIds } = req.query;
-
-  const category = typeof rawCategory === "string" && rawCategory ? rawCategory : "ALL";
-  if (category !== "ALL" && !Object.values(Category).includes(category as Category)) {
-    res.status(400).json({ error: "Invalid category" });
+  const now = new Date();
+  const parsed = parseOverlapQuery(req.query, Object.values(Category), now);
+  if ("error" in parsed) {
+    res.status(400).json({ error: parsed.error });
     return;
   }
-
-  let minMinutes = 30;
-  if (rawMin !== undefined) {
-    minMinutes = typeof rawMin === "string" && /^\d+$/.test(rawMin) ? Number(rawMin) : NaN;
-    if (!Number.isInteger(minMinutes) || minMinutes < 1 || minMinutes > MAX_MIN_MINUTES) {
-      res.status(400).json({ error: `minMinutes must be a whole number from 1 to ${MAX_MIN_MINUTES}` });
-      return;
-    }
-  }
+  const { userIds: requested, ...options } = parsed.query;
 
   const members = await prisma.groupMember.findMany({
     where: { groupId: req.params.id },
     select: { userId: true },
   });
   const memberSet = new Set(members.map((m) => m.userId));
-
-  let userIds = [...memberSet];
-  if (rawUserIds !== undefined) {
-    if (typeof rawUserIds !== "string") {
-      res.status(400).json({ error: "userIds must be a comma-separated list" });
-      return;
-    }
-    userIds = [...new Set(rawUserIds.split(",").map((s) => s.trim()).filter(Boolean))];
-    if (userIds.length === 0) {
-      res.status(400).json({ error: "Select at least one member" });
-      return;
-    }
-    if (userIds.some((id) => !memberSet.has(id))) {
-      res.status(400).json({ error: "userIds must all be members of this group" });
-      return;
-    }
+  if (requested?.some((id) => !memberSet.has(id))) {
+    res.status(400).json({ error: "userIds must all be members of this group" });
+    return;
+  }
+  const userIds = requested ?? [...memberSet];
+  if (options.minMembers !== undefined && options.minMembers > userIds.length) {
+    res.status(400).json({ error: `minMembers can be at most the number of members searched (${userIds.length})` });
+    return;
   }
 
-  const now = new Date();
+  // Only the requested members' blocks that touch the search window
+  const windowStart = options.from! > now ? options.from! : now;
   const blocks = await prisma.availabilityBlock.findMany({
     where: {
       userId: { in: userIds },
-      endsAt: { gt: now },
+      startsAt: { lt: options.to },
+      endsAt: { gt: windowStart },
       // Busy blocks count whatever the category, since they cut into free time
-      ...(category !== "ALL" && { OR: [{ kind: BlockKind.BUSY }, { category: category as Category }] }),
+      ...(options.category !== "ALL" && {
+        OR: [{ kind: BlockKind.BUSY }, { category: options.category as Category }],
+      }),
     },
     select: { userId: true, kind: true, category: true, startsAt: true, endsAt: true },
   });
@@ -233,7 +221,7 @@ router.get("/:id/overlaps", async (req, res) => {
   const blocksByUser: Record<string, typeof blocks> = {};
   for (const b of blocks) (blocksByUser[b.userId] ??= []).push(b);
 
-  res.json(findOverlaps(blocksByUser, userIds, { category, minMinutes, now }));
+  res.json(findOverlaps(blocksByUser, userIds, { ...options, now }));
 });
 
 export default router;
